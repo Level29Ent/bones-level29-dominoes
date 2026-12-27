@@ -1,0 +1,12 @@
+{
+  "appId": "com.level29ent.bones",
+  "appName": "Bones: Level 29 Dominoes",
+  "webDir": "dist",
+  "backgroundColor": "#160e0b",
+  "ios": {
+    "contentInset": "automatic"
+  },
+  "android": {
+    "allowMixedContent": false
+  }
+}
