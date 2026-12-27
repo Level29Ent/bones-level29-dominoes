@@ -19,10 +19,10 @@ function hub() {
   };
 }
 
-test('room codes are four uppercase letters and invites preserve the code',()=>{
-  for(let i=0;i<100;i++)assert.match(generateCode(),/^[A-Z]{4}$/);
+test('room codes are five uppercase characters and invites preserve the code',()=>{
+  for(let i=0;i<100;i++)assert.match(generateCode(),/^[A-Z2-9]{5}$/);
   assert.equal(normalizeCode(' abcd '),'ABCD');
-  assert.equal(normalizeCode('AB12'),null);
+  assert.equal(normalizeCode('AB1!'),null);
   assert.equal(normalizeCode('ABC'),null);
   assert.equal(inviteUrl('ABCD','https://example.com/game/?x=1#top'),'https://example.com/game/?room=ABCD');
 });

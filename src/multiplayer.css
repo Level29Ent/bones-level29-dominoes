@@ -1,0 +1,29 @@
+/* Private online tables: walnut, leather, paper and brass. */
+.friends h2,.lobby-seats-heading h2{font-family:var(--display)}
+.friend-divider{display:flex;align-items:center;gap:12px;margin:20px 0 12px;color:#655039;font-size:12px;font-style:italic}
+.friend-divider:before,.friend-divider:after{content:"";height:1px;background:#b49b73;flex:1}
+.room-code-label{text-align:center;font-size:11px;letter-spacing:.2em;font-weight:700;color:#655039;margin-top:22px}
+.lobby-card .room-code{margin-top:7px;font-size:clamp(48px,15vw,76px);letter-spacing:.16em;padding:20px 0 20px .16em;user-select:all;border:2px solid #9b7846;background:linear-gradient(110deg,#e5d3ad,#f4e8cc 48%,#e3cfa6);color:#302015;text-shadow:0 1px 0 #fff5dc;box-shadow:inset 0 0 0 4px #eadcbd,inset 0 0 0 5px #a8875666,0 3px 7px #26170e33}
+.lobby-seats-heading{margin-top:24px;margin-bottom:0}
+.lobby-seats-heading h2{font-size:24px;margin:0}
+.lobby-card .seat{min-height:62px;padding:10px 8px}
+.lobby-card .seat.open{opacity:1;background:repeating-linear-gradient(135deg,#eadcbf,#eadcbf 8px,#e5d5b5 8px,#e5d5b5 16px)}
+.lobby-card .seat.open .avatar{filter:saturate(.65);opacity:.78}
+.lobby-card .seat small{white-space:normal;line-height:1.3}
+.lobby-card .seat .avatar{flex-shrink:0}
+.lobby-card .start-friends{white-space:normal;line-height:1.25;min-height:52px;padding:12px 14px}
+.share-invite,.resume-table{margin-top:8px}
+.invite-join{display:grid;gap:18px;margin-top:24px}
+.invite-join .join-code-large{font-family:var(--display);font-size:36px;letter-spacing:.18em;text-align:center;text-transform:uppercase;padding:12px 8px;min-height:64px;width:100%;box-sizing:border-box}
+.connection-notice{display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap;margin:8px auto;padding:9px 14px;max-width:720px;background:#3c281b;color:#f4e5c5;border:1px solid #a9844f;border-radius:4px;font-size:12px;line-height:1.4;text-align:center;box-shadow:0 2px 5px #0003;z-index:5}
+.connection-notice .text-btn{color:#f4d99e;text-decoration:underline}
+@media(max-width:360px){
+ .lobby-card .room-code{letter-spacing:.1em;padding-left:.1em}
+ .lobby-card .seats{gap:5px}
+ .lobby-card .seat{flex-wrap:wrap}
+ .join-form{flex-wrap:wrap}
+ .join-form input{min-width:130px}
+}
+
+.lobby-card .invite-label{color:#55402b;font-weight:600}
+@media(max-width:480px){.lobby-card .lobby-title{font-size:38px;white-space:nowrap}}

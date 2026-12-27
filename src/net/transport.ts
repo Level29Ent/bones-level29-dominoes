@@ -26,21 +26,36 @@ export class BroadcastTransport implements RoomTransport {
   }
 }
 
+export const PUBLIC_GAME_URL = 'https://level29ent.github.io/bones-level29-dominoes/';
+export const RELAY_URL = 'https://bones-multiplayer.l3v3l29.workers.dev';
+const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
 export function normalizeCode(input: string): string | null {
-  const code = input.trim().toUpperCase();
-  return /^[A-Z]{4}$/.test(code) ? code : null;
+  let value = input.trim();
+  if (/^https?:\/\//i.test(value)) {
+    try { value = new URL(value).searchParams.get('room') ?? ''; } catch { return null; }
+  }
+  const code = value.toUpperCase().replace(/[\s-]/g, '');
+  // Four-letter codes remain supported by the local transport.
+  return /^(?:[A-Z]{4}|[A-Z0-9]{5,6})$/.test(code) ? code : null;
 }
 export function generateCode(): string {
-  const bytes = new Uint8Array(4);
+  const bytes = new Uint8Array(5);
   crypto.getRandomValues(bytes);
-  return Array.from(bytes, b => String.fromCharCode(65 + (b % 26))).join('');
+  return Array.from(bytes, b => CODE_ALPHABET[b % CODE_ALPHABET.length]).join('');
 }
-export function inviteUrl(code: string, base: string): string {
+export function inviteUrl(code: string, base: string = PUBLIC_GAME_URL): string {
+  const normalized = normalizeCode(code);
+  if (!normalized) throw new Error('Invalid room code.');
   const url = new URL(base);
   url.search = '';
   url.hash = '';
-  url.searchParams.set('room', code);
+  url.searchParams.set('room', normalized);
   return url.toString();
+}
+export function parseInvite(href: string): string | null {
+  try { return normalizeCode(new URL(href).searchParams.get('room') ?? ''); }
+  catch { return null; }
 }
 export function cleanName(name: unknown, fallback = 'Player'): string {
   if (typeof name !== 'string') return fallback;

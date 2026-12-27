@@ -10,6 +10,8 @@ export interface Seat {
   name: string;
   clientId: string | null;
   avatar?: string;
+  connected?: boolean;
+  reconnecting?: boolean;
 }
 export interface Snapshot {
   code: string | null;
@@ -19,6 +21,7 @@ export interface Snapshot {
   game: GameState | null;
   paused: boolean;
   revision: number;
+  hostSeat?: number;
 }
 export type Action =
   | { type: 'play'; move: Move }
@@ -28,6 +31,7 @@ export type Action =
   | { type: 'start' }
   | { type: 'fill' }
   | { type: 'pause' }
+  | { type: 'lobby' }
   | { type: 'avatar'; avatar: string };
 
 interface Envelope {
@@ -73,7 +77,7 @@ export class RoomController {
     this.isHost = opts.host;
     this.name = cleanName(opts.name, 'You');
     this.code = opts.solo ? null : normalizeCode(opts.code ?? generateCode());
-    if (!opts.solo && !this.code) throw new Error('Enter a four-letter room code (A–Z).');
+    if (!opts.solo && !this.code) throw new Error('Enter a valid room code.');
     const capacity = opts.capacity ?? 4;
     if (![2, 3, 4].includes(capacity)) throw new Error('Choose 2, 3, or 4 players.');
     this.state = {
@@ -233,7 +237,7 @@ export class RoomController {
     if (a.type === 'start') {
       if (seat !== 0) throw new Error('Only the host can start the match.');
       if (st.game && st.game.phase !== 'match-over') throw new Error('A match is already running.');
-      st.seats = st.seats.map((s, i) => s.kind === 'open' ? { kind: 'ai', name: AI_NAMES[i], clientId: null } : s);
+      st.seats = st.seats.map((s, i) => s.kind === 'open' ? this.aiSeat(i) : s);
       st.seats.forEach((s, i) => { if (s.kind === 'ai' && !s.avatar) s.avatar = aiAvatar(i, st.seats.map(x => x.avatar)); });
       st.game = createGame(st.seats.map(s => ({ name: s.name, isAI: s.kind === 'ai', avatar: s.avatar })), st.settings, crypto.getRandomValues(new Uint32Array(1))[0]);
       st.paused = false;

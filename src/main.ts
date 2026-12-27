@@ -1,12 +1,14 @@
 import './style.css';
 import './parlor.css';
-import { AVATARS, avatarSVG, DEFAULT_AVATAR, validAvatar } from './avatars.ts';
+import './multiplayer.css';
+import { AVATARS, aiAvatar, avatarSVG, DEFAULT_AVATAR, validAvatar } from './avatars.ts';
 import { chooseMove, sortHand } from './engine/ai.ts';
 import { canDraw, fivesScore, handPips, isDouble, legalMoves, openEndSum, placeTile } from './engine/dominoes.ts';
 import { dailyLeaderboard, dayKey, recordMatch } from './engine/leaderboard.ts';
 import type { Arm, GameEvent, GameState, Move, Settings } from './engine/types.ts';
 import { DEFAULT_SETTINGS, RoomController } from './net/room.ts';
-import { BroadcastTransport, cleanName, generateCode, inviteUrl, normalizeCode } from './net/transport.ts';
+import { cleanName, inviteUrl, normalizeCode, parseInvite, PUBLIC_GAME_URL } from './net/transport.ts';
+import { createOnlineRoom, lastSession, OnlineRoom, savedSession, forgetSession } from './net/online.ts';
 import { Sound } from './ui/audio.ts';
 import { layoutBoard } from './ui/layout.ts';
 import { applyBoneArt } from './ui/bone-art.ts';
@@ -24,7 +26,8 @@ const savedAvatar=store.get('bones-avatar',DEFAULT_AVATAR);
 let selectedAvatar=validAvatar(savedAvatar)?savedAvatar:DEFAULT_AVATAR;
 let capacity = 4;
 let settings: Settings = { ...DEFAULT_SETTINGS };
-let room: RoomController | null = null;
+let room: RoomController | OnlineRoom | null = null;
+let joiningInvite = false;
 let selected: string | null = null;
 let modal: 'rules' | 'leaderboard' | 'leave' | 'pause' | null = null;
 let dismissedMatch: string | null = null;
@@ -134,15 +137,17 @@ function renderMenu(): string {
         <label class="name-row"><span>Your name</span><input id="player-name" maxlength="18" value="${esc(name)}" autocomplete="nickname" aria-label="Your name"></label>
         ${avatarPicker()}
         ${setupControls()}
-        <button class="btn primary play-btn" data-action="solo">Play now <span aria-hidden="true">→</span></button>
-        <p class="fine center">Jump in against smart AI. No download needed.</p>
+        <button class="btn primary play-btn" data-action="solo">Quick Play vs Bots <span aria-hidden="true">→</span></button>
+        <p class="fine center">Play right away, even when you're offline.</p>
       </section>
-      <section class="friends panel">
-        <div class="section-heading"><div><div class="eyebrow small">BRING YOUR PEOPLE</div><h2>Private friend table</h2></div><span class="friend-mark" aria-hidden="true">✦</span></div>
-        <p class="muted">Create a four-letter room and invite friends. Fill any open seats with smart AI.</p>
-        <button class="btn secondary full" data-action="create">Create private table</button>
-        <form id="join-form" class="join-form"><input id="join-code" maxlength="4" placeholder="ROOM CODE" value="${esc(joinCode)}" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Four-letter room code"><button class="btn ghost" type="submit">Join table</button></form>
-        <p class="fine">Private rooms currently sync between tabs in the same browser.</p>
+      <section class="friends panel" id="friends">
+        <div class="section-heading"><div><div class="eyebrow small">BRING YOUR PEOPLE</div><h2>Play with Friends</h2></div><span class="friend-mark" aria-hidden="true">✦</span></div>
+        <p class="muted">Challenge friends on their own phones. Any empty seats are filled with Level 29 AI bots.</p>
+        <button class="btn secondary full" data-action="create">${creating?'Creating table…':'Create private table'}</button>
+        <div class="friend-divider"><span>or join a friend's table</span></div>
+        <form id="join-form" class="join-form"><input id="join-code" maxlength="200" placeholder="ROOM CODE" value="${esc(joinCode)}" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Room code"><button class="btn ghost" type="submit">Join table</button></form>
+        ${resumeButton()}
+        <p class="fine">Play across devices with a private room code or invite link.</p>
       </section>
       <section class="daily panel">
         <div class="section-heading"><div><div class="eyebrow small">TODAY AT THE TABLE</div><h2>Daily leaderboard</h2></div><button class="text-btn gold" data-action="leaderboard">View all →</button></div>
@@ -162,8 +167,35 @@ function leaderboardTable(limit=100): string {
 
 function currentInvite(): string {
   if(!room?.code)return '';
-  const base=location.protocol==='http:'||location.protocol==='https:' ? location.href : 'https://level29ent.com/beta';
-  return inviteUrl(room.code,base);
+  return inviteUrl(room.code,PUBLIC_GAME_URL);
+}
+function resumeButton(): string {
+  const s=lastSession();
+  return s?`<button class="btn ghost full resume-table" data-action="resume" data-value="${esc(s.code)}">Return to your table · ${esc(s.code)}</button>`:'';
+}
+function renderJoin(): string {
+  const previous=savedSession(joinCode);
+  return `<div class="menu-shell lobby-shell">
+  <header class="menu-header"><button class="text-btn" data-action="cancel-join">← Main menu</button><div class="brand"><img src="./level29-logo.png" alt="Level 29 Entertainment"></div>${muteButton()}</header>
+  <main class="lobby-main"><section class="panel lobby-card join-card">
+    <div class="eyebrow center-flex">YOU'RE INVITED</div>
+    <h1 class="lobby-title">Join Room</h1>
+    <p class="muted center">Choose your name and portrait, then take your seat.</p>
+    <form id="join-form" class="invite-join">
+      <label class="invite-label">Room code<input id="join-code" class="join-code-large" maxlength="200" value="${esc(joinCode)}" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Room code" required></label>
+      <label class="name-row"><span>Your name</span><input id="player-name" maxlength="18" value="${esc(name)}" autocomplete="nickname" aria-label="Your name"></label>
+      ${avatarPicker()}
+      <button class="btn primary full" type="submit">${previous?'Rejoin table':'Join table'} →</button>
+    </form>
+  </section></main>${footer()}</div>`;
+}
+function connectionNotice(): string {
+  if(!(room instanceof OnlineRoom))return '';
+  if(room.terminal)return `<div class="connection-notice" role="status"><span>This table connection has ended.</span><button class="text-btn" data-action="return-join">Join again</button></div>`;
+  if(!room.connected)return `<div class="connection-notice" role="status"><span>Reconnecting to room ${esc(room.code)}…</span></div>`;
+  const away=room.state.seats.map((s,i)=>({s,i})).filter(({s,i})=>s.reconnecting&&i!==room!.seat);
+  if(!away.length)return '';
+  return `<div class="connection-notice" role="status"><span>${away.map(({s})=>s.kind==='ai'?`${esc(s.name)} is covering for a disconnected friend`:'A friend disconnected — AI will take over shortly').join(' · ')}</span></div>`;
 }
 
 function avatarPicker(): string {
@@ -176,22 +208,38 @@ function renderLobby(): string {
   return `<div class="menu-shell lobby-shell">
   <header class="menu-header"><button class="text-btn" data-action="leave">← Leave table</button><div class="brand"><img src="./level29-logo.png" alt="Level 29 Entertainment"></div>${muteButton()}</header>
   <main class="lobby-main">
+    ${connectionNotice()}
     <section class="panel lobby-card">
-      <div class="eyebrow center-flex">PRIVATE FRIEND TABLE</div>
+      <div class="eyebrow center-flex">PRIVATE FRIEND TABLE · ${st.capacity} SEATS</div>
       <h1 class="lobby-title">Save them a seat.</h1>
-      <p class="muted center">${r.connected?'Share this code with your friends.':'Connecting to the host…'}</p>
+      <p class="muted center">${r.connected?'Share this code with your friends.':'Connecting to the online table…'}</p>
+      <div class="room-code-label">ROOM CODE</div>
       <div class="room-code" aria-label="Room code">${esc(r.code)}</div>
-      <div class="button-row"><button class="btn secondary" data-action="copy-code">Copy code</button><button class="btn ghost" data-action="copy-link">Copy invite link</button></div>
+      <div class="button-row"><button class="btn secondary" data-action="copy-link">Copy Invite Link</button><button class="btn ghost" data-action="copy-code">Copy code</button></div>
+      ${typeof navigator.share==='function'?'<button class="btn ghost full share-invite" data-action="share-link">Share invite</button>':''}
       <label class="invite-label">Invite URL<input readonly id="invite-url" value="${esc(currentInvite())}" aria-label="Invite URL"></label>
-      <p class="fine">Open the invite in another tab of the same browser. Cross-device play requires a connected room server.</p>
+      <p class="fine">Friends can open this link on any phone or computer.</p>
+      <div class="section-heading lobby-seats-heading"><h2>At the table</h2><span>${st.seats.filter(s=>s.clientId).length} / ${st.capacity} FRIENDS</span></div>
       <div class="seats">
-      ${st.seats.map((s,i)=>`<div class="seat ${s.kind}"><span class="avatar av${i}">${s.kind==='open'?'+':avatarSVG(s.avatar)}</span><div><strong>${esc(s.name)}${i===r.seat?' (you)':''}</strong><small>${s.kind==='open'?'Waiting for a player':s.kind==='ai'?'Smart AI':i===0?'Host':'Friend'}</small></div><span class="seat-status">${s.kind==='open'?'OPEN':'READY'}</span></div>`).join('')}
+      ${st.seats.map((s,i)=>{
+        const preview=s.kind==='open'?previewBot(i):null;
+        return `<div class="seat ${s.kind}" data-seat="${i}"><span class="avatar av${i}">${preview?avatarSVG(preview.id):avatarSVG(s.avatar)}</span><div><strong>${esc(preview?preview.name:s.name)}${i===r.seat?' (you)':''}</strong><small>${s.reconnecting?'Reconnecting…':preview?'Open seat · AI if unfilled':s.kind==='ai'?'Level 29 AI bot':i===st.hostSeat||(st.hostSeat===undefined&&i===0)?'Host':'Friend · Connected'}</small></div><span class="seat-status">${s.kind==='open'?'OPEN':'READY'}</span></div>`;
+      }).join('')}
       </div>
       ${r.connected?avatarPicker():''}
       ${setupControls(!r.isHost || !r.connected)}
-      ${r.isHost?`<div class="lobby-actions"><button class="btn secondary full" data-action="fill" ${!st.seats.some(s=>s.kind==='open')?'disabled':''}>Fill open seats with smart AI</button><button class="btn primary full" data-action="start">Start match →</button><p class="fine center">Starting fills any remaining open seats with AI.</p></div>`:'<p class="waiting">Waiting for the host to start the match…</p>'}
+      ${r.isHost?`<div class="lobby-actions"><button class="btn primary full start-friends" data-action="start" ${!r.connected?'disabled':''}>Start Match (Fill Empty Seats with Bots)</button><p class="fine center">Start now or wait for more friends. Every empty seat gets a named Level 29 AI bot.</p></div>`:'<p class="waiting">Waiting for the host to start the match…</p>'}
     </section>
   </main>${footer()}</div>`;
+}
+function previewBot(index: number): {id:string;name:string} {
+  const seats=room!.state.seats;
+  const used=seats.filter(s=>s.kind!=='open').map(s=>s.avatar);
+  let id=DEFAULT_AVATAR;
+  for(let i=0;i<=index;i++){
+    if(seats[i].kind==='open'){id=aiAvatar(i,used);used.push(id);}
+  }
+  return {id,name:AVATARS.find(a=>a.id===id)!.name};
 }
 
 function avatar(i: number, n: string): string {
@@ -210,7 +258,7 @@ function renderGame(): string {
   const myTurn=g.phase==='playing'&&g.turn===me;
   const selectedMoves=moves.filter(m=>m.tileId===selected);
   let status='';
-  if(!r.connected)status='Disconnected from host';
+  if(!r.connected)status='Reconnecting to the table…';
   else if(r.state.paused)status='Game paused';
   else if(g.phase==='match-over')status='Match complete';
   else if(g.phase==='round-over')status='Round complete — next deal coming up';
@@ -247,6 +295,7 @@ function renderGame(): string {
     <div class="clock ${g.settings.blitz&&g.remainingMs<=20000?'urgent':''}" id="clock"><small>${g.settings.blitz?'BLITZ':'TARGET'}</small><b>${g.settings.blitz?timeText(g.remainingMs):g.settings.target}</b></div>
     <div class="header-actions">${muteButton()}<button class="icon-btn" data-action="pause" aria-label="Game menu">Ⅱ</button></div>
   </header>
+  ${connectionNotice()}
   <div class="game-layout">
     <aside class="side-panel">
       <div class="side-brand"><img src="./level29-logo.png" alt="Level 29 Entertainment"><div><strong>LEVEL 29 TABLE</strong><small>Round ${g.round} · First to ${g.settings.target}</small></div></div>
@@ -313,7 +362,7 @@ function renderModal(): string {
   } else if(modal==='leaderboard') {
     content=`<div class="eyebrow">${dayKey()} · DAILY CHALLENGE</div><h2>Daily leaderboard</h2><p class="muted">Your completed matches are saved on this device. Compete with today’s seeded house challengers.</p>${leaderboardTable()}`;
   } else if(modal==='leave') {
-    content=`<h2>Leave this table?</h2><p class="muted">${room?.code&&room.isHost?'Leaving closes the private table for everyone.':room?.code?'Smart AI will take your seat.':'Your current match will end and will not be added to the leaderboard.'}</p><div class="stack"><button class="btn primary" data-action="confirm-leave">Leave table</button><button class="btn ghost" data-action="close-modal">Keep playing</button></div>`;
+    content=`<h2>Leave this table?</h2><p class="muted">${room?.code?'A Level 29 AI bot will take your seat, and your friends can keep playing.':'Your current match will end and will not be added to the leaderboard.'}</p><div class="stack"><button class="btn primary" data-action="confirm-leave">Leave table</button><button class="btn ghost" data-action="close-modal">Keep playing</button></div>`;
   } else if(modal==='pause') {
     content=`<h2>${room?.state.paused?'Game paused':'Table menu'}</h2><p class="muted">${room?.code?'The clock keeps running at a private friend table.':'Take a breath. The table will be here.'}</p><div class="surface-setting"><span>Table surface</span>${segment('surface',[['wood','Walnut'],['felt','Green felt']],surface)}</div>
     <div class="stack"><button class="btn primary" data-action="close-modal">Resume game</button><button class="btn secondary" data-action="rules">How to play</button><button class="btn ghost" data-action="mute">${sound.muted?'Turn sound on':'Mute sound'}</button>${moreLink('btn ghost')}<button class="btn ghost" data-action="leave">Leave table</button></div>`;
@@ -350,7 +399,7 @@ function render(): void {
   const focusId=active?.id;
   const selection=active instanceof HTMLInputElement?[active.selectionStart,active.selectionEnd]:null;
   boardObserver?.disconnect();
-  app.innerHTML=!room?renderMenu():!room.state.game?renderLobby():renderGame();
+  app.innerHTML=!room?(joiningInvite?renderJoin():renderMenu()):!room.state.game?renderLobby():renderGame();
   applyBoneArt(app);
   const modalRoot=document.querySelector<HTMLElement>('#modal-root')!;
   modalRoot.innerHTML=renderModal();
@@ -556,8 +605,9 @@ function onRoomChange(): void {
   if(g&&fresh.length)animateEvents(g,fresh);
 }
 
-function attach(r: RoomController): void {
+function attach(r: RoomController | OnlineRoom): void {
   room?.close();
+  joiningInvite=false;
   room=r;modal=null;selected=null;lastGame='';lastSeq=0;
   r.onChange=onRoomChange;
   r.onError=message=>toast(message);
@@ -570,31 +620,14 @@ function attach(r: RoomController): void {
 }
 
 function leave(): void {
-  room?.close();room=null;modal=null;selected=null;lastGame='';
+  room?.close();room=null;joiningInvite=false;modal=null;selected=null;lastGame='';
   const url=new URL(location.href);url.searchParams.delete('room');
   history.replaceState(null,'',url);
   render();
 }
 
-async function uniqueCode(): Promise<string> {
-  // Avoid colliding with another room already hosted in this browser.
-  for(let attempt=0;attempt<8;attempt++) {
-    const code=generateCode();
-    const exists=await new Promise<boolean>(resolve=>{
-      let tr: BroadcastTransport;
-      try {tr=new BroadcastTransport(code);} catch {resolve(false);return;}
-      const probe='probe-'+crypto.randomUUID();
-      const timer=window.setTimeout(()=>{tr.close();resolve(false);},120);
-      tr.subscribe(m=>{
-        if(m&&typeof m==='object') {
-          clearTimeout(timer);tr.close();resolve(true);
-        }
-      });
-      tr.send({from:probe,type:'ping'});
-    });
-    if(!exists)return code;
-  }
-  return generateCode();
+function joinOnline(code: string): void {
+  attach(new OnlineRoom({code,name,avatar:selectedAvatar}));
 }
 
 async function copy(text: string, success: string): Promise<void> {
@@ -639,15 +672,19 @@ document.addEventListener('keydown',e=>{
 document.addEventListener('input',e=>{
   const el=e.target as HTMLInputElement;
   if(el.id==='player-name'){name=el.value;store.set('bones-name',name);}
-  if(el.id==='join-code'){el.value=el.value.toUpperCase().replace(/[^A-Z]/g,'').slice(0,4);joinCode=el.value;}
+  if(el.id==='join-code'){
+    const value=el.value;
+    el.value=/^https?:/i.test(value.trim())?(normalizeCode(value)??value):value.toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,6);
+    joinCode=el.value;
+  }
 });
 
 document.addEventListener('submit',e=>{
   if((e.target as HTMLElement).id!=='join-form')return;
   e.preventDefault();readName();
   const code=normalizeCode(joinCode);
-  if(!code){toast('Enter a four-letter room code (A–Z).');return;}
-  try{attach(new RoomController({host:false,code,name,avatar:selectedAvatar}));}catch(err){toast((err as Error).message);}
+  if(!code||code.length<5){toast('Enter the 5-character room code from your friend.');return;}
+  try{joinOnline(code);}catch(err){toast((err as Error).message);}
 });
 
 document.addEventListener('dblclick',e=>{
@@ -693,10 +730,33 @@ document.addEventListener('click',async e=>{
       case 'create': {
         if(creating)break;
         creating=true;readName();
+        const button=el as HTMLButtonElement;button.disabled=true;button.textContent='Creating table…';
         try {
-          const code=await uniqueCode();
-          attach(new RoomController({host:true,code,name,avatar:selectedAvatar,capacity,settings}));
-        } finally {creating=false;}
+          const session=await createOnlineRoom({name,avatar:selectedAvatar,capacity,settings});
+          attach(new OnlineRoom({code:session.code,token:session.token,name,avatar:selectedAvatar}));
+        } finally {creating=false;if(!room)render();}
+        break;
+      }
+      case 'resume': {
+        readName();
+        const code=normalizeCode(value);
+        if(code)joinOnline(code);
+        break;
+      }
+      case 'cancel-join': leave();break;
+      case 'return-join': {
+        const code=room?.code??'';
+        if(room instanceof OnlineRoom)room.suspend();
+        room=null;modal=null;
+        if(code)forgetSession(code);
+        joinCode=code;joiningInvite=true;render();
+        break;
+      }
+      case 'share-link': {
+        if(room?.code&&navigator.share){
+          try{await navigator.share({title:'Bones: Level 29 Dominoes',text:`Join my Bones dominoes table. Room code: ${room.code}`,url:currentInvite()});}
+          catch(err){if((err as Error).name!=='AbortError')await copy(currentInvite(),'Invite link copied.');}
+        }
         break;
       }
       case 'copy-code': if(room?.code)await copy(room.code,'Room code copied.');break;
@@ -761,14 +821,24 @@ window.setInterval(()=>{
   }
 },200);
 
-window.addEventListener('pagehide',()=>room?.close());
 
-render();
-const params=new URLSearchParams(location.search);
-if(params.has('room')) {
-  const code=normalizeCode(params.get('room')??'');
-  if(code) {
-    joinCode=code;
-    try{attach(new RoomController({host:false,code,name,avatar:selectedAvatar}));}catch(err){toast((err as Error).message);}
-  } else toast('That invite does not contain a valid four-letter room code.');
-}
+
+window.addEventListener('pagehide',()=>{
+  if(room instanceof OnlineRoom)room.suspend();
+  else room?.close();
+});
+window.addEventListener('pageshow',e=>{
+  if(e.persisted&&room?.closed)location.reload();
+});
+
+const initialCode=parseInvite(location.href);
+if(new URLSearchParams(location.search).has('room')) {
+  if(initialCode&&initialCode.length>=5) {
+    joinCode=initialCode;
+    if(savedSession(initialCode))joinOnline(initialCode);
+    else {joiningInvite=true;render();}
+  } else {
+    render();
+    toast('That invite does not contain a valid room code.');
+  }
+} else render();

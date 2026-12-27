@@ -27,9 +27,39 @@ The production bundle is written to `dist/`.
 
 ## Private rooms
 
-Create a private table and share the four-letter code or `?room=XXXX` invitation. The included BroadcastChannel transport synchronizes tabs in the same browser profile. It does not connect separate devices.
+Choose **Play with Friends → Create private table** to create an online table. Share the five-character room code or the invitation `https://level29ent.github.io/bones-level29-dominoes/?room=CODE`. Friends open the invitation on their own devices, choose a name and portrait, and join.
 
-To support cross-device multiplayer, implement `RoomTransport` from `src/net/transport.ts` and pass a factory as `transportFactory` to `RoomController`. The host is authoritative; guest snapshots hide opponents' hands and the boneyard.
+The host can start at any time with **Start Match (Fill Empty Seats with Bots)**. Every empty seat is filled with a named Level 29 AI bot. **Quick Play vs Bots** works offline.
+
+Online tables run on a Cloudflare Worker with one SQLite-backed Durable Object per room at `wss://bones-multiplayer.l3v3l29.workers.dev/v1/ws`. The server validates moves and sends each player only their own hand. If a player disconnects, a bot takes over after four seconds; the player can reconnect using the same browser and room code. If the host disconnects, hosting passes to another connected player.
+
+### Deploying the multiplayer server
+
+```sh
+npm run build:worker
+npx wrangler deploy --config worker/wrangler.jsonc
+```
+
+The worker is named `bones-multiplayer`. No API tokens are stored in this repository.
+
+Other Level 29 tabletop games can use the same service as a generic relay:
+- Create a room with `POST /v1/rooms` and JSON `{"game":"spades","name":"Host","capacity":4}`. The response contains the room code and the host's private token.
+- Connect to `/v1/ws?game=spades&room=CODE` and send `{"type":"hello","token":"..."}`, or omit the token and send a name to join.
+- Send `{"type":"relay","to":"optional-player-id","data":{...}}` to forward a message. The server adds the authenticated sender.
+- The host can send `{"type":"state","state":{...}}` to store and broadcast shared public state. Use directed relay messages for private hands.
+- The server sends `presence` updates when players join, disconnect, or leave.
+
+### Browser verification
+
+With Playwright installed, run the two-context test against the live relay:
+
+```sh
+npm run build
+npm run preview
+PLAYWRIGHT_MODULE=/path/to/playwright node scripts/e2e-multiplayer.mjs http://127.0.0.1:4350/
+```
+
+Pass the live GitHub Pages URL to test the published game.
 
 ## Capacitor
 
