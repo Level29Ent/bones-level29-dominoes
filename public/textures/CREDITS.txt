@@ -1,0 +1,8 @@
+Photographic materials from Poly Haven, licensed under Creative Commons CC0 1.0:
+- American Walnut Veneer: https://polyhaven.com/a/american_walnut_veneer
+- Dark Wood: https://polyhaven.com/a/dark_wood
+- Brown Leather: https://polyhaven.com/a/brown_leather
+https://polyhaven.com/license
+
+Domino faces are rendered locally by scripts/generate-realistic.py.
+Felt and paper textures are generated locally by scripts/generate-materials.py.

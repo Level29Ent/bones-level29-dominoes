@@ -1,4 +1,5 @@
 import './style.css';
+import './parlor.css';
 import { AVATARS, avatarSVG, DEFAULT_AVATAR, validAvatar } from './avatars.ts';
 import { chooseMove, sortHand } from './engine/ai.ts';
 import { canDraw, fivesScore, handPips, isDouble, legalMoves, openEndSum, placeTile } from './engine/dominoes.ts';
@@ -8,6 +9,7 @@ import { DEFAULT_SETTINGS, RoomController } from './net/room.ts';
 import { BroadcastTransport, cleanName, generateCode, inviteUrl, normalizeCode } from './net/transport.ts';
 import { Sound } from './ui/audio.ts';
 import { layoutBoard } from './ui/layout.ts';
+import { applyBoneArt } from './ui/bone-art.ts';
 
 const app = document.querySelector<HTMLDivElement>('#app')!;
 const sound = new Sound();
@@ -33,13 +35,26 @@ let toastTimer = 0;
 let joinCode = '';
 let creating = false;
 let boardObserver: ResizeObserver | null = null;
+let surface: 'wood' | 'felt' = store.get('bones-surface','wood')==='felt'?'felt':'wood';
+function setSurface(next: 'wood' | 'felt'): void {
+ surface=next;store.set('bones-surface',surface);
+ const table=document.querySelector<HTMLElement>('.table');
+ if(table)table.dataset.surface=surface;
+ document.querySelectorAll<HTMLButtonElement>('[data-action="surface"]').forEach(b=>{
+   if(b.dataset.value){b.classList.toggle('active',b.dataset.value===surface);b.setAttribute('aria-pressed',String(b.dataset.value===surface));}
+   else {
+     b.innerHTML='<span class="surface-swatch" aria-hidden="true"></span>'+(surface==='wood'?'Wood':'Felt');
+     b.setAttribute('aria-label',surface==='wood'?'Switch table to green felt':'Switch table to walnut wood');
+   }
+ });
+}
 
 const PIP_POS: Record<number, number[]> = {
   0:[], 1:[5], 2:[1,9], 3:[1,5,9], 4:[1,3,7,9], 5:[1,3,5,7,9], 6:[1,3,4,6,7,9],
 };
 function half(n: number): string {
   const on = new Set(PIP_POS[n] ?? []);
-  return `<span class="half">${Array.from({length:9},(_,i)=>on.has(i+1)?'<i class="pip"></i>':'<i></i>').join('')}</span>`;
+  return `<span class="half">${Array.from({length:9},(_,i)=>on.has(i+1)?`<i class="pip pip-${n}"></i>`:'<i></i>').join('')}</span>`;
 }
 function faces(a: number,b: number): string { return half(a)+'<span class="divider"></span>'+half(b); }
 function soundIcon(): string {
@@ -109,7 +124,7 @@ function renderMenu(): string {
         <div class="eyebrow"><span></span> PULL UP A CHAIR</div>
         <div class="hero-content">
           <div class="hero-copy"><div class="hero-kicker">LEVEL 29</div><h1>BONES</h1><div class="hero-sub">DOMINOES</div></div>
-          <img class="hero-icon" src="./icon-512.png" alt="Ivory and gold dominoes on mahogany">
+          <div class="hero-art" role="img" aria-label="Two carved bone dominoes on a walnut table"><div class="domino vertical" data-face="6,3">${faces(6,3)}</div><div class="domino vertical" data-face="5,2">${faces(5,2)}</div></div>
         </div>
         <p>Good company. Heavy hands.<br><em>Make the whole table hear it.</em></p>
         <div class="hero-tags"><span>2–4 PLAYERS</span><span>DOUBLE-SIX SET</span><span>3-MIN BLITZ</span></div>
@@ -228,7 +243,7 @@ function renderGame(): string {
   return `<div class="game-shell" id="game-shell">
   <header class="game-header">
     <button class="icon-btn" data-action="leave" aria-label="Leave game">←</button>
-    <div class="game-title"><img src="./icon-512.png" alt=""><div><strong>BONES</strong><small>${esc(modeName(g.settings))}</small></div></div>
+    <div class="game-title"><img src="./level29-logo.png" alt="Level 29 Entertainment"><div><strong>BONES</strong><small>${esc(modeName(g.settings))}</small></div></div>
     <div class="clock ${g.settings.blitz&&g.remainingMs<=20000?'urgent':''}" id="clock"><small>${g.settings.blitz?'BLITZ':'TARGET'}</small><b>${g.settings.blitz?timeText(g.remainingMs):g.settings.target}</b></div>
     <div class="header-actions">${muteButton()}<button class="icon-btn" data-action="pause" aria-label="Game menu">Ⅱ</button></div>
   </header>
@@ -242,10 +257,10 @@ function renderGame(): string {
     <main class="play-area">
       <section class="opponents count-${opponents.length}" aria-label="Opponents">
         ${opponents.map(({p,i})=>`<div class="opponent ${g.turn===i&&g.phase==='playing'?'turn':''}">
-          ${avatar(i,p.name)}<div class="opp-info"><strong>${esc(p.name)}</strong><small>${p.isAI?'AI · ':''}${p.hand.length} bone${p.hand.length===1?'':'s'}</small></div><b class="opp-score">${p.score}</b>
+          ${avatar(i,p.name)}<div class="opp-info"><strong>${esc(p.name)}</strong><small>${p.isAI?'AI · ':''}${p.hand.length} bone${p.hand.length===1?'':'s'}</small></div><b class="opp-score" data-bones="${p.hand.length} bone${p.hand.length===1?'':'s'}" title="${p.isAI?'AI · ':''}${p.hand.length} bones remaining">${p.score}</b>
         </div>`).join('')}
       </section>
-      <section class="table" aria-label="Domino table">
+      <section class="table" data-surface="${surface}" aria-label="Domino table">
         <div class="table-top">
           <span class="table-chip">ROUND ${g.round}</span>
           <span class="table-chip">${g.settings.mode==='all-fives'?`OPEN ENDS <b>${sum}</b>`:`${g.players.length}-PLAYER CUTTHROAT`}</span>
@@ -260,6 +275,7 @@ function renderGame(): string {
         </div>
         <div class="table-bottom">
           <span class="spinner-note">${g.settings.mode==='all-fives'?(g.board.spinnerId?'✦ Spinner marked in gold':'First double becomes the spinner'):(g.settings.variant==='block'||g.players.length===4?'Block play · pass if stuck':'Draw until you can play')}</span>
+          <button class="surface-switch" data-action="surface" aria-label="${surface==='wood'?'Switch table to green felt':'Switch table to walnut wood'}" title="Change table surface"><span class="surface-swatch" aria-hidden="true"></span>${surface==='wood'?'Wood':'Felt'}</button>
           <div class="zoom-controls"><button data-action="zoom-out" aria-label="Zoom out">−</button><button data-action="fit" aria-label="Fit board">Fit</button><button data-action="zoom-in" aria-label="Zoom in">+</button></div>
         </div>
       </section>
@@ -270,7 +286,7 @@ function renderGame(): string {
         <div class="hand" aria-label="Your dominoes">
           ${sortHand(mine.hand).map(t=>{
             const ok=playable.has(t.id);
-            return `<button class="hand-tile domino vertical ${selected===t.id?'selected':''} ${ok?'playable':''} ${myTurn&&!ok?'unplayable':''}" data-action="select" data-value="${t.id}" aria-label="Domino ${t.a} and ${t.b}${ok?', playable':''}" aria-pressed="${selected===t.id}" ${!ok?'aria-disabled="true"':''}>${faces(t.a,t.b)}</button>`;
+            return `<button data-face="${t.a},${t.b}" class="hand-tile domino vertical ${selected===t.id?'selected':''} ${ok?'playable':''} ${myTurn&&!ok?'unplayable':''}" data-action="select" data-value="${t.id}" aria-label="Domino ${t.a} and ${t.b}${ok?', playable':''}" aria-pressed="${selected===t.id}" ${!ok?'aria-disabled="true"':''}>${faces(t.a,t.b)}</button>`;
           }).join('') || '<div class="empty-hand">Empty hand. Domino!</div>'}
         </div>
         <div class="last-event">${esc(g.events[g.events.length-1]?.message??'')}</div>
@@ -299,7 +315,8 @@ function renderModal(): string {
   } else if(modal==='leave') {
     content=`<h2>Leave this table?</h2><p class="muted">${room?.code&&room.isHost?'Leaving closes the private table for everyone.':room?.code?'Smart AI will take your seat.':'Your current match will end and will not be added to the leaderboard.'}</p><div class="stack"><button class="btn primary" data-action="confirm-leave">Leave table</button><button class="btn ghost" data-action="close-modal">Keep playing</button></div>`;
   } else if(modal==='pause') {
-    content=`<h2>${room?.state.paused?'Game paused':'Table menu'}</h2><p class="muted">${room?.code?'The clock keeps running at a private friend table.':'Take a breath. The table will be here.'}</p><div class="stack"><button class="btn primary" data-action="close-modal">Resume game</button><button class="btn secondary" data-action="rules">How to play</button><button class="btn ghost" data-action="mute">${sound.muted?'Turn sound on':'Mute sound'}</button>${moreLink('btn ghost')}<button class="btn ghost" data-action="leave">Leave table</button></div>`;
+    content=`<h2>${room?.state.paused?'Game paused':'Table menu'}</h2><p class="muted">${room?.code?'The clock keeps running at a private friend table.':'Take a breath. The table will be here.'}</p><div class="surface-setting"><span>Table surface</span>${segment('surface',[['wood','Walnut'],['felt','Green felt']],surface)}</div>
+    <div class="stack"><button class="btn primary" data-action="close-modal">Resume game</button><button class="btn secondary" data-action="rules">How to play</button><button class="btn ghost" data-action="mute">${sound.muted?'Turn sound on':'Mute sound'}</button>${moreLink('btn ghost')}<button class="btn ghost" data-action="leave">Leave table</button></div>`;
   } else if(g&&room) {
     if(g.phase==='match-over'&&dismissedMatch!==g.id) {
       const won=g.winners.includes(room.seat);
@@ -334,6 +351,7 @@ function render(): void {
   const selection=active instanceof HTMLInputElement?[active.selectionStart,active.selectionEnd]:null;
   boardObserver?.disconnect();
   app.innerHTML=!room?renderMenu():!room.state.game?renderLobby():renderGame();
+  applyBoneArt(app);
   const modalRoot=document.querySelector<HTMLElement>('#modal-root')!;
   modalRoot.innerHTML=renderModal();
   if(room?.state.game) {
@@ -375,12 +393,13 @@ function drawBoard(): void {
     // Layout first/second cells are ordered left-to-right or top-to-bottom for display.
     const reverse=t.horizontal?t.first.x>t.second.x:t.first.y>t.second.y;
     const a=reverse?t.secondValue:t.firstValue,b=reverse?t.firstValue:t.secondValue;
-    return `<div class="board-tile domino ${t.horizontal?'horizontal':'vertical'} ${p.spinner?'spinner':''}" data-tile="${t.id}" aria-label="${p.tile.a} and ${p.tile.b}${p.spinner?', spinner':''}" style="left:${(t.x-layout.minX)*size}px;top:${(t.y-layout.minY)*size}px;width:${t.w*size-2}px;height:${t.h*size-2}px">${faces(a,b)}</div>`;
+    return `<div data-face="${a},${b}" class="board-tile domino ${t.horizontal?'horizontal':'vertical'} ${p.spinner?'spinner':''}" data-tile="${t.id}" aria-label="${p.tile.a} and ${p.tile.b}${p.spinner?', spinner':''}" style="left:${(t.x-layout.minX)*size}px;top:${(t.y-layout.minY)*size}px;width:${t.w*size-3}px;height:${t.h*size-3}px">${faces(a,b)}</div>`;
   }).join('')+layout.ends.map(e=>{
     const can=allowed.has(e.arm);
     const d=Math.max(18,Math.min(34,size*.82));
     return `<button class="end-marker ${can?'available':''} ${selected&&can?'chosen':''}" data-action="end" data-value="${e.arm}" aria-label="${e.arm} end, ${e.value}" ${can?'':'tabindex="-1"'} style="left:${(e.x-layout.minX)*size}px;top:${(e.y-layout.minY)*size}px;width:${d}px;height:${d}px">${e.value}</button>`;
   }).join('');
+  applyBoneArt(world);
   applyTransform();
   const canvas=document.querySelector<HTMLCanvasElement>('#effects');
   if(canvas) {
@@ -441,26 +460,26 @@ function burst(x: number,y: number,hard: boolean): void {
   const ctx=canvas.getContext('2d');
   if(!ctx)return;
   const dpr=window.devicePixelRatio||1;
-  const count=hard?28:12;
+  const count=hard?24:12;
   const particles=Array.from({length:count},()=>{
-    const a=Math.random()*Math.PI*2, speed=(hard?45:22)+Math.random()*(hard?115:55);
-    return {x,y,vx:Math.cos(a)*speed,vy:Math.sin(a)*speed,r:1+Math.random()*(hard?3.5:2),gold:Math.random()>.45};
+    const a=Math.random()*Math.PI*2, speed=(hard?35:18)+Math.random()*(hard?75:40);
+    return {x,y,vx:Math.cos(a)*speed,vy:Math.sin(a)*speed*.65,r:1.5+Math.random()*(hard?4:2.5)};
   });
   const start=performance.now();
   const frame=(now:number)=>{
     if(!canvas.isConnected)return;
-    const t=(now-start)/1000;
+    const t=Math.max(0,(now-start)/1000);
     ctx.setTransform(dpr,0,0,dpr,0,0);
     ctx.clearRect(0,0,canvas.width/dpr,canvas.height/dpr);
-    if(t>.75)return;
-    const alpha=1-t/.75;
-    ctx.strokeStyle=`rgba(255,215,130,${alpha*.7})`;
-    ctx.lineWidth=hard?3:1.5;
-    ctx.beginPath();ctx.ellipse(x,y,8+t*(hard?150:80),5+t*(hard?100:55),0,0,Math.PI*2);ctx.stroke();
+    if(t>.65)return;
+    const alpha=1-t/.65;
+    ctx.strokeStyle='rgba(239,216,174,'+(alpha*.48)+')';
+    ctx.lineWidth=hard?2:1.2;
+    ctx.beginPath();ctx.ellipse(x,y,10+t*(hard?125:75),7+t*(hard?85:50),0,0,Math.PI*2);ctx.stroke();
     for(const p of particles) {
-      p.x+=p.vx/60;p.y+=p.vy/60;p.vx*=.96;p.vy*=.96;
-      ctx.fillStyle=p.gold?`rgba(255,211,112,${alpha})`:`rgba(225,190,145,${alpha*.7})`;
-      ctx.beginPath();ctx.arc(p.x,p.y,p.r,0,Math.PI*2);ctx.fill();
+      p.x+=p.vx/60;p.y+=p.vy/60;p.vx*=.94;p.vy*=.94;
+      ctx.fillStyle='rgba(224,199,157,'+(alpha*.32)+')';
+      ctx.beginPath();ctx.arc(p.x,p.y,p.r+t*5,0,Math.PI*2);ctx.fill();
     }
     requestAnimationFrame(frame);
   };
@@ -493,11 +512,11 @@ function animateEvents(g: GameState, events: GameEvent[]): void {
           const b=board.getBoundingClientRect(),t=tile.getBoundingClientRect();
           burst(t.left-b.left+t.width/2,t.top-b.top+t.height/2,hard);
         }
-        if(hard) {
-          const shell=document.querySelector<HTMLElement>('#game-shell');
-          shell?.classList.remove('shake');
-          void shell?.offsetWidth;
-          shell?.classList.add('shake');
+        if(board&&!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+          const table=board.closest<HTMLElement>('.table');
+          table?.classList.remove('impact','impact-hard');
+          void table?.offsetWidth;
+          table?.classList.add(hard?'impact-hard':'impact');
         }
       },160);
       if(e.points) {sound.chime();callout(`+${e.points}!`,g.players[e.player].name);}
@@ -604,7 +623,14 @@ function closeModal(): void {
   modal=null;render();
 }
 
-document.addEventListener('pointerdown',()=>sound.unlock(),{capture:true});
+document.addEventListener('pointerdown',e=>{
+ sound.unlock();
+ const tile=(e.target as HTMLElement).closest<HTMLElement>('.hand-tile.playable');
+ if(tile)tile.classList.add('dragging');
+},{capture:true});
+const releaseTile=()=>document.querySelectorAll('.hand-tile.dragging').forEach(t=>t.classList.remove('dragging'));
+document.addEventListener('pointerup',releaseTile);
+document.addEventListener('pointercancel',releaseTile);
 document.addEventListener('keydown',e=>{
   sound.unlock();
   if(e.key==='Escape'&&modal)closeModal();
@@ -640,6 +666,7 @@ document.addEventListener('click',async e=>{
   const g=room?.state.game;
   try {
     switch(action) {
+      case 'surface': setSurface(value==='wood'||value==='felt'?value:surface==='wood'?'felt':'wood');break;
       case 'mute': sound.toggle();render();break;
       case 'rules': modal='rules';render();break;
       case 'leaderboard': modal='leaderboard';render();break;
